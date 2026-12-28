@@ -25,16 +25,16 @@ jobs:
           nc -z 127.0.0.1 8797
           # la ventana da señales cada 10 segundos: si no llegan, es que no se ha abierto
           K=$(cat "$HOME/.montador-app/datos/clave.txt"); V=999
-          for i in $(seq 30); do
+          for i in $(seq 60); do
             sleep 5
-            V=$(curl -s -H "Cookie: clave=$K" http://127.0.0.1:8797/api/ocupado | sed 's/.*"vista": *//; s/[^0-9].*//')
+            V=$(curl -s -H "Cookie: clave=$K" http://127.0.0.1:8797/api/ocupado | sed 's/.*"vista": *//; s/[^0-9-].*//')
             echo "segundos desde la última señal: $V"
-            if [ "$i" -ge 5 ] && [ "$V" -lt 12 ]; then break; fi
+            if [ "$i" -ge 5 ] && [ "$V" -ge 0 ] && [ "$V" -lt 12 ]; then break; fi
           done
           screencapture -x ventana.png || true
           cat "$HOME/.montador-app/ventana.txt" "$HOME/.montador-app/registro.txt" || true
           ps ax | grep -i "chrome" | grep -- "--app=" | head -2 | cut -c1-160 || true
-          [ "$V" -lt 12 ]
+          [ "$V" -ge 0 ] && [ "$V" -lt 12 ]
       - name: Pruebas y montar un vídeo
         run: |
           (cd "$HOME/Montalia/estudio" && "$HOME/.montador-app/estudio/env/bin/python" -X utf8 pruebas.py)
