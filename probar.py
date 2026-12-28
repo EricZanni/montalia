@@ -51,3 +51,5 @@ try:
     print(subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames,color_space", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout)
 finally:
     P.terminate()
+    reg.close()
+    print((S / "prueba-registro.txt").read_text(encoding="utf-8", errors="replace")[-6000:])
