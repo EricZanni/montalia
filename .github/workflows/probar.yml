@@ -2,6 +2,8 @@ name: Probar en Mac y Windows
 on:
   release:
     types: [published]
+  push:
+    branches: [prueba]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,13 +17,24 @@ jobs:
         run: |
           curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/mac.sh" -o linea.sh
           MONTADOR_PRUEBA=1 bash < linea.sh
+          if [ -d parche ]; then cp -R parche/. "$HOME/Montalia/"; fi      # solo en la rama de pruebas
       - name: Abrir con el icono
         run: |
           open "$HOME/Applications/Montalia.app"
           for i in $(seq 60); do nc -z 127.0.0.1 8797 && break; sleep 1; done
-          sleep 8; screencapture -x ventana.png || true
-          cat "$HOME/.montador-app/ventana.txt" "$HOME/.montador-app/registro.txt" || true
           nc -z 127.0.0.1 8797
+          # la ventana da señales cada 10 segundos: si no llegan, es que no se ha abierto
+          K=$(cat "$HOME/.montador-app/datos/clave.txt"); V=999
+          for i in $(seq 60); do
+            sleep 5
+            V=$(curl -s -H "Cookie: clave=$K" http://127.0.0.1:8797/api/ocupado | sed 's/.*"vista": *//; s/[^0-9-].*//')
+            echo "segundos desde la última señal: $V"
+            if [ "$i" -ge 5 ] && [ "$V" -ge 0 ] && [ "$V" -lt 12 ]; then break; fi
+          done
+          screencapture -x ventana.png || true
+          cat "$HOME/.montador-app/ventana.txt" "$HOME/.montador-app/registro.txt" || true
+          ps ax | grep -i "chrome" | grep -- "--app=" | head -2 | cut -c1-160 || true
+          [ "$V" -ge 0 ] && [ "$V" -lt 12 ]
       - name: Pruebas y montar un vídeo
         run: |
           (cd "$HOME/Montalia/estudio" && "$HOME/.montador-app/estudio/env/bin/python" -X utf8 pruebas.py)
@@ -44,6 +57,7 @@ jobs:
           $env:MONTADOR_PRUEBA = '1'
           irm "https://github.com/${{ github.repository }}/releases/latest/download/windows.ps1" | iex
           if (-not (Test-Path "$env:USERPROFILE\.montador-app\instalado.txt")) { exit 1 }
+          if (Test-Path parche) { Copy-Item -Recurse -Force parche\* "$env:USERPROFILE\Montalia" }
       - name: Montar un vídeo
         shell: powershell
         run: |
