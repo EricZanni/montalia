@@ -1,0 +1,56 @@
+name: Probar en Mac y Windows
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar con la línea de la página
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/mac.sh" -o linea.sh
+          MONTADOR_PRUEBA=1 bash < linea.sh
+      - name: Abrir con el icono
+        run: |
+          open "$HOME/Applications/Montalia.app"
+          for i in $(seq 60); do nc -z 127.0.0.1 8797 && break; sleep 1; done
+          sleep 8; screencapture -x ventana.png || true
+          cat "$HOME/.montador-app/ventana.txt" "$HOME/.montador-app/registro.txt" || true
+          nc -z 127.0.0.1 8797
+      - name: Pruebas y montar un vídeo
+        run: |
+          (cd "$HOME/Montalia/estudio" && "$HOME/.montador-app/estudio/env/bin/python" -X utf8 pruebas.py)
+          "$HOME/.montador-app/env/bin/python" -X utf8 probar.py "$HOME/Montalia"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            *.png
+            prueba-*
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar con la línea de la página
+        shell: powershell
+        run: |
+          $env:MONTADOR_PRUEBA = '1'
+          irm "https://github.com/${{ github.repository }}/releases/latest/download/windows.ps1" | iex
+          if (-not (Test-Path "$env:USERPROFILE\.montador-app\instalado.txt")) { exit 1 }
+      - name: Montar un vídeo
+        shell: powershell
+        run: |
+          & "$env:USERPROFILE\.montador-app\env\Scripts\python.exe" -X utf8 probar.py "$env:USERPROFILE\Montalia"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: prueba-*
