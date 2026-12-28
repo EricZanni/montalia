@@ -1,2 +1,39 @@
-# montalia
-Montalia: monta tus videos en Windows y Mac
+# Montalia
+
+Sube tus vídeos, elige cómo los quieres y tu ordenador los monta. Gratis. Tus vídeos no salen de tu ordenador.
+
+Necesitas internet para instalarla y unos 9 GB libres. La primera vez descarga unos 4 GB.
+
+## Windows
+
+1. Abre el menú Inicio, escribe **PowerShell** y ábrelo.
+2. Copia esta línea, pégala y pulsa Intro:
+
+```powershell
+irm https://github.com/EricZanni/montalia/releases/latest/download/windows.ps1 | iex
+```
+
+## Mac
+
+Para Mac con chip de Apple (M1 o más nuevo) y macOS 13 o más nuevo. En los Mac con Intel no funciona.
+
+1. Pulsa Cmd + Espacio, escribe **Terminal** y ábrelo.
+2. Copia esta línea, pégala y pulsa Intro:
+
+```bash
+curl -fsSL https://github.com/EricZanni/montalia/releases/latest/download/mac.sh | bash
+```
+
+Al acabar tendrás el icono de Montalia en el escritorio. Se actualiza sola al abrirla.
+
+## Qué hace esa línea
+
+Descarga la app a la carpeta «Montalia» de tu usuario, comprueba que ha llegado entera y la instala. No pide tu contraseña ni cambia la seguridad del ordenador. Puedes leer antes lo que hace: [Windows](https://github.com/EricZanni/montalia/releases/latest/download/windows.ps1) y [Mac](https://github.com/EricZanni/montalia/releases/latest/download/mac.sh). Pega solo líneas de páginas en las que confíes.
+
+En Windows también puedes bajar [el .zip](https://github.com/EricZanni/montalia/releases/latest/download/Montalia.zip), descomprimirlo y abrir «Instalar Montalia». Por ese camino puede salir un aviso de Windows, porque la app no lleva firma de pago.
+
+## Quitarla
+
+Borra las carpetas «Montalia» y «.montador-app» de tu usuario y el icono. En «.montador-app» están también tus proyectos: guarda antes tus vídeos.
+
+Autores y licencias: archivo LICENCIAS.md, dentro de la app.
