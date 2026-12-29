@@ -9,15 +9,29 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-15
-    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: mac, sistema: macos-15 }
+          - { nombre: mac-intel, sistema: macos-15-intel }
+    name: ${{ matrix.nombre }}
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Instalar con la línea de la página
         run: |
-          curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/mac.sh" -o linea.sh
-          MONTADOR_PRUEBA=1 bash < linea.sh
-          if [ -d parche ]; then cp -R parche/. "$HOME/Montalia/"; fi      # solo en la rama de pruebas
+          D="https://github.com/${{ github.repository }}/releases/latest/download"
+          if [ -d parche ]; then      # solo en la rama de pruebas: lo publicado con los cambios encima
+            curl -fsSL "$D/Montalia.zip" -o m.zip
+            python3 -c 'import sys,zipfile; zipfile.ZipFile("m.zip").extractall(sys.argv[1])' "$HOME"
+            cp -R parche/. "$HOME/Montalia/"
+            MONTADOR_PRUEBA=1 bash "$HOME/Montalia/app/mac.sh"
+          else
+            curl -fsSL "$D/mac.sh" -o linea.sh
+            MONTADOR_PRUEBA=1 bash < linea.sh
+          fi
       - name: Abrir con el icono
         run: |
           open "$HOME/Applications/Montalia.app"
@@ -42,7 +56,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac
+          name: ${{ matrix.nombre }}
           path: |
             *.png
             prueba-*
