@@ -68,7 +68,9 @@ try:
         except OSError:
             time.sleep(.5)
     modo("video", clip, titulo="Prueba", idioma="es")
-    modo("podcast", voz, titulo="Prueba", idioma="es", auto=True)
+    wav = S / "prueba-audio.wav"
+    subprocess.run([FF, "-v", "error", "-y", "-i", str(voz), str(wav)], check=True)
+    modo("podcast", wav, titulo="Prueba", idioma="es", auto=True)
     if "--sin-estudio" in sys.argv:
         sys.exit(0)
     i = api("PUT", "/api/e?nombre=prueba.mp4", clip.read_bytes())["id"]
