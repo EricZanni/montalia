@@ -19,7 +19,7 @@ irm https://github.com/EricZanni/montalia/releases/latest/download/windows.ps1 |
 
 ## Mac
 
-Para Mac con chip de Apple (M1 o más nuevo) y macOS 13 o más nuevo. En los Mac con Intel no funciona.
+Para macOS 13 o más nuevo, con chip de Apple (M1 o posterior) o con Intel. En los Intel, Estudio va bastante más lento.
 
 1. Pulsa Cmd + Espacio, escribe **Terminal** y ábrelo.
 2. Copia esta línea, pégala y pulsa Intro:
