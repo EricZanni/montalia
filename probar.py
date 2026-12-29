@@ -2,13 +2,13 @@
 import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
-APP, PUERTO = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 8855
+APP, PUERTO = Path(sys.argv[1]), int(sys.argv[2]) if sys.argv[2:] and sys.argv[2].isdigit() else 8855
 MAC, S = sys.platform == "darwin", Path.cwd()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(APP / "motor"))
 from codifica import FF, FFPROBE, h264  # noqa: E402
 
-FRASE = "Hoy te cuento tres trucos para grabar mejor. Primero, busca una buena luz. Segundo, habla despacio."
+FRASE = "Hoy te cuento tres trucos para grabar mejor. Primero, busca una buena luz. Segundo, habla despacio. En París está la Torre Eiffel."
 voz, clip = S / ("prueba-voz.aiff" if MAC else "prueba-voz.wav"), S / "prueba-clip.mp4"
 if MAC:
     subprocess.run(["say", "-o", str(voz), FRASE], check=True)
@@ -28,6 +28,38 @@ def pide(m, r, d=None):
 
 
 api = lambda *a: json.loads(pide(*a))
+datos = lambda f: subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames,color_space", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout
+
+
+def modo(tipo, archivo, **r):
+    """Vídeo con preguntas o podcast: escuchar, abrir el editor, cambiar un texto, quitar una frase y descargar."""
+    t = time.time()
+    i = api("POST", "/api/p", {"tipo": tipo})["id"]
+    p = api("PUT", f"/api/p/{i}/clip?nombre={archivo.name}", archivo.read_bytes())
+    espera = lambda listo: [time.sleep(1) for _ in iter(lambda: not listo(api("GET", f"/api/p/{i}")) and time.time() - t < 900, False)]
+    espera(lambda p: all(c["estado"] not in ("espera", "oyendo") for c in p["clips"]))
+    r = {**p["respuestas"], **r}
+    api("POST", f"/api/p/{i}/montar", {"respuestas": r})
+    espera(lambda p: p["estado"] != "montando")
+    e = api("GET", f"/api/p/{i}/editor")
+    L = e["plan"]
+    print(tipo, round(time.time() - t), "s:", len(L["subs"]), "textos,", len(L["fotos"]), "imágenes,", len(e["base"]["frases"]), "frases:", " / ".join(f["p"] for f in e["base"]["frases"]), flush=True)
+    if L["subs"]:
+        L["subs"][0].update(z=1.3, y=.3, mano=1)
+    if len(e["base"]["frases"]) > 1:
+        L["fuera"] = [len(e["base"]["frases"]) - 1]
+    api("POST", f"/api/p/{i}", {"respuestas": e["p"]["respuestas"], "plan": L})
+    api("POST", f"/api/p/{i}/final")
+    espera(lambda p: p["estado"] != "montando")
+    p = api("GET", f"/api/p/{i}")
+    print(tipo, p["estado"], p["error"], round(time.time() - t), "s", flush=True)
+    if p["estado"] != "hecho" or p["pendiente"]:
+        sys.exit(1)
+    f = S / f"prueba-{tipo}.mp4"
+    f.write_bytes(pide("GET", f"/video/{i}.mp4"))
+    print(datos(f), flush=True)
+
+
 try:
     for _ in range(120):
         try:
@@ -35,6 +67,10 @@ try:
             break
         except OSError:
             time.sleep(.5)
+    modo("video", clip, titulo="Prueba", idioma="es")
+    modo("podcast", voz, titulo="Prueba", idioma="es", auto=True)
+    if "--sin-estudio" in sys.argv:
+        sys.exit(0)
     i = api("PUT", "/api/e?nombre=prueba.mp4", clip.read_bytes())["id"]
     t, paso = time.time(), None
     api("POST", f"/api/e/{i}/montar", {"opciones": {"musica": "alegre", "idioma": "es"}})
@@ -48,7 +84,7 @@ try:
         sys.exit(1)
     f = S / "prueba-final.mp4"
     f.write_bytes(pide("GET", f"/e/{i}/video.mp4"))
-    print(subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_name,width,height,nb_frames,color_space", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout)
+    print(datos(f))
 finally:
     P.terminate()
     reg.close()

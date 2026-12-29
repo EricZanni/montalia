@@ -14,7 +14,9 @@ from letras import TIPOS  # noqa: E402
 from movimiento import CAMBIOS, TEXTOS  # noqa: E402
 import cortes  # noqa: E402
 import musica as musicas  # noqa: E402
+import imagenes  # noqa: E402
 import nombres  # noqa: E402
+import plan as planes  # noqa: E402
 import sonido  # noqa: E402
 import taller  # noqa: E402
 
@@ -29,7 +31,8 @@ MAXIMO = 8 * 1024 ** 3
 SERIE = {"idioma": "es", "formato": "vertical", "encaje": "entero", "ritmo": "natural", "zooms": "tranquilos", "subtitulos": True,
          "subestilo": "grande", "sitio": "", "destacar": True, "mayusculas": False, "letra": "moderna", "color": "#22D0D6",
          "mirada": "natural", "musica": "ritmo", "volumen": "media", "efectos": "normal", "titulo": "", "final": "",
-         "duracion": "rato", "animacion": "suave", "cambio": "corte", "limpia": True}
+         "duracion": "rato", "animacion": "suave", "cambio": "corte", "limpia": True,
+         "signos": True, "tamano": 1., "auto": False}
 SERIE_PODCAST = {**SERIE, "formato": "horizontal", "subestilo": "limpio", "musica": "impulso", "volumen": "baja", "efectos": "pocos", "cambio": "fundido"}
 VALE = {"idioma": HABLA, "formato": set(FORMATOS), "encaje": {"entero", "llenar"}, "ritmo": set(cortes.RITMOS),
         "zooms": {"ninguno", "tranquilos", "vivos"}, "subestilo": {"grande", "limpio", "caja", "palabra"},
@@ -82,9 +85,9 @@ def mueve(a, b):
     a.replace(b)
 
 
-def escribe(f, datos):
+def escribe(f, datos, sangria=1):
     tmp = f.with_name(f.name + "." + secrets.token_hex(3))
-    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=sangria), encoding="utf-8")
     mueve(tmp, f)
 
 
@@ -147,6 +150,11 @@ def valida(r):
                 raise Fallo("Ese sitio para los subtítulos no vale.")
         if isinstance(SERIE[k], bool):
             v = bool(v)
+        elif isinstance(SERIE[k], float):
+            try:
+                v = min(2.5, max(.4, round(float(v), 3)))
+            except (TypeError, ValueError):
+                raise Fallo(f"Respuesta no válida en «{k}».")
         elif not isinstance(v, str):
             raise Fallo(f"Respuesta no válida en «{k}».")
         R[k] = v[:80] if k in ("titulo", "final") else v
@@ -166,15 +174,87 @@ def publico(p):
         clips.append({k: c.get(k) for k in ("id", "nombre", "dur", "ancho", "alto", "estado", "entero")} | {"frases": fr, "avance": AVANCES.get(c["id"], 0)})
     tipo = p.get("tipo", "video")
     salen = cuando_salen(p) if tipo == "podcast" else {}
-    imagenes = [{**{k: m[k] for k in ("id", "nombre", "alias", "tiempos", "portada")}, "sale": salen.get(m["id"], [])} for m in p.get("imagenes", [])]
+    imagenes = [{**{k: m[k] for k in ("id", "nombre", "alias", "tiempos", "portada")}, "que": m.get("que"), "credito": m.get("credito"), "sale": salen.get(m["id"], [])} for m in p.get("imagenes", [])]
     R = {**SERIE, **p["respuestas"]}
     R["musica"] = musicas.vale(R["musica"])
-    return {"respuestas": R, **{k: p.get(k) for k in ("creditos", "id", "estado", "paso", "avance", "error", "hecho", "nombre_musica")},
-            "tipo": tipo, "imagenes": imagenes, "clips": clips}
+    return {"respuestas": R, **{k: p.get(k) for k in ("id", "estado", "paso", "avance", "error", "hecho", "nombre_musica", "musica_lufs", "busca")},
+            "editor": tiene_editor(p), "pendiente": p.get("final") != p.get("huella") or not (c0 / "final.mp4").is_file(), "tipo": tipo, "imagenes": imagenes, "clips": clips}
+
+
+# ---------- el plan: lo que se edita ----------
+def lee_plan(pid, cual="plan"):
+    f = PROY / pid / f"{cual}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+
+def tiene_editor(p):
+    """Si ya está cortado y sigue valiendo. Los proyectos de versiones anteriores hay que prepararlos una vez."""
+    q = p.get("base")
+    return bool(q) and q == planes.sello(p) and all(any((PROY / p["id"]).glob(f)) for f in (f"directo-{q}.*", f"voz-{q}-0.flac"))
+
+
+def pon_plan(pid, d=None):
+    """Guarda el plan que llega de la pantalla y pone al día lo que dependa de una respuesta que haya cambiado."""
+    with CERROJO:
+        p = abre(pid)
+        base = lee_plan(pid, "base")
+        if not base or not tiene_editor(p):
+            return None
+        viejo = lee_plan(pid)
+        if d is not None:
+            try:
+                viejo = planes.limpia(d, base, p, SONIDOS)
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                print("Plan:", repr(e), flush=True)
+                raise Fallo("No he podido guardar el último cambio. Deshazlo y prueba otra vez.")
+        if viejo and viejo.get("sello") != base["sello"]:
+            viejo = None                       # es de otros cortes
+        nuevo = planes.al_dia(base, p, viejo, PROY / pid)
+        escribe(PROY / pid / "plan.json", nuevo, None)
+        cambia(pid, lambda p: p.update(huella=planes.huella(p, nuevo)))
+        return nuevo
+
+
+def fija_cancion(pid):
+    """Si se pidió un estilo de música, a partir de aquí manda la canción que ha tocado: el editor la enseña y se puede cambiar."""
+    p = abre(pid)
+    m = sonido.elige(p, PROY / pid) or {}
+    nueva = m.get("archivo") or ("propia" if m else "ninguna")
+    if nueva != p["respuestas"]["musica"]:
+        cambia(pid, lambda p: p["respuestas"].update(musica=nueva))
+
+
+def para_editar(pid):
+    """Todo lo que necesita el editor al abrirse."""
+    p = abre(pid)
+    if not tiene_editor(p):
+        raise Fallo("Este vídeo aún no está montado.")
+    fija_cancion(pid)
+    b, pl = lee_plan(pid, "base"), pon_plan(pid)
+    for t in b["trozos"]:
+        t.pop("info", None)
+        t.pop("archivo", None)
+    b.pop("palabras")
+    picos = {n: [round(sonido.pico(n), 4), c] for n, c in SONIDOS.items()}
+    return {"p": publico(abre(pid)), "base": b, "plan": pl, "canciones": musicas.canciones(), "sonidos": picos, "letras": metricas(), "nivel": sonido.NIVEL,
+            "propia": p.get("musica_lufs")}
+
+
+SONIDOS = {}                   # archivo: de qué clase es
+_MET = {}
+
+
+def metricas():
+    """Lo que sube y baja cada letra, para colocar los textos en el navegador igual que en el vídeo final."""
+    if not _MET:
+        from letras import fuente
+        for k in TIPOS:
+            _MET[k] = [[x / 1000 for x in fuente(k, fuerte, 1000).getmetrics()] for fuerte in (True, False)]
+    return _MET
 
 
 # ---------- trabajos ----------
-OIR, MONTAR = queue.Queue(), queue.Queue()
+OIR, MONTAR, BUSCAR = queue.Queue(), queue.Queue(), queue.Queue()
 
 
 def lanza(clave, orden, linea=None):
@@ -210,6 +290,7 @@ def bucle_oir():
                   lambda s: AVANCES.update({cid: int(s[:s.index("%")]) / 100}) if re.match(r"\d+%", s) else None)
             # si mientras tanto se ha cambiado el idioma, está otra vez en espera: esto ya no vale
             cambia(pid, lambda p: [c.update(estado="listo", idioma=idioma) for c in p["clips"] if c["id"] == cid and c["estado"] == "oyendo"])
+            busca_si_toca(pid)
         except Exception as e:
             print("Al escuchar:", e, flush=True)
             try:
@@ -218,11 +299,48 @@ def bucle_oir():
                 pass
 
 
+def busca_si_toca(pid):
+    """Con el podcast automático puesto, las imágenes se buscan en cuanto se acaba de escuchar."""
+    def hace(p):
+        if p.get("tipo") == "podcast" and p["respuestas"].get("auto") and p["clips"] and all(c["estado"] == "listo" for c in p["clips"]):
+            oido = [[c["id"], c.get("idioma")] for c in p["clips"]]
+            if (p.get("busca") or {}).get("de") != oido or p["busca"]["estado"] == "error":
+                p["busca"] = {"estado": "buscando", "avance": 0, "n": 0, "de": oido}
+                BUSCAR.put(pid)
+    return cambia(pid, hace)
+
+
+def bucle_buscar():
+    while True:
+        pid = BUSCAR.get()
+
+        def linea(s):
+            if s.startswith("+{"):
+                m = json.loads(s[1:])
+
+                def hace(p):
+                    if not any(x.get("auto") == m["auto"] for x in p.setdefault("imagenes", [])):
+                        p["imagenes"].append(m)
+                        p["busca"]["n"] += 1
+                cambia(pid, hace)
+            elif re.match(r"\d+%", s):
+                cambia(pid, lambda p: p["busca"].update(avance=int(s[:s.index("%")]) / 100))
+        try:
+            lanza("b" + pid, [MOTOR / "buscar.py", carpeta(pid)], linea)
+            cambia(pid, lambda p: p["busca"].update(estado="hecho", avance=1))
+        except Exception as e:
+            print("Al buscar imágenes:", e, flush=True)
+            try:
+                cambia(pid, lambda p: p["busca"].update(estado="error"))
+            except Exception:
+                pass
+
+
 def bucle_montar():
     while True:
-        pid = MONTAR.get()
+        pid, que = MONTAR.get()
         try:
-            monta(pid)
+            (prepara if que == "editor" else monta)(pid)
         except Exception as e:
             print("Al montar:", e, flush=True)
             txt = "Has parado el montaje." if pid in PARADOS else str(e).strip().splitlines()[-1][:300] if str(e).strip() else "Error desconocido."
@@ -232,12 +350,25 @@ def bucle_montar():
                 pass
 
 
-def monta(pid):
+def avisador(pid):
     def avisa(paso, avance=0.):
         if pid in PARADOS:
             raise RuntimeError("Has parado el montaje.")
         cambia(pid, lambda p: p.update(estado="montando", paso=paso, avance=round(avance, 3), error=None))
+    return avisa
 
+
+def porcentaje(avisa, paso):
+    def linea(s):
+        m = re.match(r"\s*(\d+)%", s)
+        if m:
+            avisa(paso, int(m[1]) / 100)
+    return linea
+
+
+def prepara(pid):
+    """De las respuestas al editor: escucha, corta y reparte los textos. El vídeo final se hace al descargarlo."""
+    avisa = avisador(pid)
     avisa("Escuchando lo que dices")
     while True:
         E = [c["estado"] for c in abre(pid)["clips"]]
@@ -247,21 +378,34 @@ def monta(pid):
             break
         avisa("Escuchando lo que dices", sum(1 if c["estado"] == "listo" else AVANCES.get(c["id"], 0) for c in abre(pid)["clips"]) / len(E))
         time.sleep(.7)
-    c, p = carpeta(pid), abre(pid)
-    podcast = p.get("tipo") == "podcast"
+    busca_si_toca(pid)
+    while (b := abre(pid).get("busca") or {}).get("estado") == "buscando" and abre(pid)["respuestas"].get("auto"):
+        avisa("Buscando imágenes de lo que se nombra", b["avance"])
+        time.sleep(.7)
+    p = abre(pid)
+    if not tiene_editor(p):
+        avisa("Cortando y preparando el editor")
+        lanza(pid, [MOTOR / "preparar.py", carpeta(pid)], porcentaje(avisa, "Cortando y preparando el editor"))
+        cambia(pid, lambda p: p.update(base=planes.sello(p)))
+        try:
+            (PROY / pid / "plan.json").unlink(missing_ok=True)
+        except PermissionError:
+            pass                     # lleva otro sello: no se usará
+    fija_cancion(pid)
+    pon_plan(pid)
+    cambia(pid, lambda p: p.update(estado="hecho", paso=None, avance=1, hecho=int(time.time())))
+
+
+def monta(pid):
+    """El vídeo final, a partir de lo que se ve en el editor."""
+    avisa = avisador(pid)
+    avisa("Haciendo tu vídeo")
+    c, h = carpeta(pid), abre(pid).get("huella")
     (c / "trabajo").mkdir(exist_ok=True)
-    avisa("Montando el vídeo")
     tmp = c / "trabajo" / "_final.mp4"
-
-    def linea(s):
-        m = re.match(r"\s*(\d+)%", s)
-        if m:
-            avisa("Montando el vídeo", int(m[1]) / 100)
-
-    lanza(pid, [MOTOR / ("montar_podcast.py" if podcast else "montar_video.py"), c, tmp], linea)
+    lanza(pid, [MOTOR / "montar.py", c, tmp], porcentaje(avisa, "Haciendo tu vídeo"))
     mueve(tmp, c / "final.mp4")
-    m = sonido.elige(p, c) or {}
-    cambia(pid, lambda p: p.update(creditos={k: m[k] for k in ("credito", "uso")} if m.get("credito") else None, estado="hecho", paso=None, avance=1, hecho=int(time.time())))
+    cambia(pid, lambda p: p.update(final=h, estado="hecho", paso=None, avance=1))
 
 
 def recupera():
@@ -272,6 +416,8 @@ def recupera():
         p = abre(d.name)
         if p["estado"] == "montando":
             cambia(d.name, lambda p: p.update(estado="error", error="Se cerró la app a mitad del montaje. Vuelve a montarlo."))
+        if (p.get("busca") or {}).get("estado") == "buscando":
+            BUSCAR.put(d.name)
         for c in p["clips"]:
             if c["estado"] in ("espera", "oyendo"):
                 clip_estado(d.name, c["id"], "espera")
@@ -329,7 +475,7 @@ class Web(BaseHTTPRequestHandler):
 
     def cuerpo(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 1 << 20:
+        if n > 24 << 20:
             self.close_connection = True
             raise Fallo("Demasiados datos.")
         d = json.loads(self.rfile.read(n) or b"{}")
@@ -416,8 +562,22 @@ class Web(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b)
             return
-        if ruta in ("/comun.css", "/comun.js", "/idiomas.js", "/vivo.js", "/oido.js"):
+        if ruta in ("/comun.css", "/comun.js", "/idiomas.js", "/vivo.js", "/oido.js", "/letras.js", "/montaje.js", "/editor.css"):
             return self.archivo(AQUI / ruta[1:], cache="no-cache")
+        if ruta == "/editor":
+            return self.manda(taller.pagina("editor.html"), tipo="text/html; charset=utf-8")
+        if m := re.fullmatch(r"/miradas/(\w+\.png)", ruta):
+            return self.archivo(AQUI / "miradas" / m[1])
+        if m := re.fullmatch(r"/p/(\w+)/(directo-[0-9a-f]{12}\.(?:mp4|m4a))", ruta):
+            return self.archivo(carpeta(m[1]) / m[2])
+        if m := re.fullmatch(r"/p/(\w+)/(img-[0-9a-f]{8}\.jpg)", ruta):
+            return self.archivo(carpeta(m[1]) / m[2])
+        if m := re.fullmatch(r"/p/(\w+)/(corte-\d+\.jpg)", ruta):
+            return self.archivo(carpeta(m[1]) / "trabajo" / m[2], cache="no-cache")
+        if m := re.fullmatch(r"/p/(\w+)/musica", ruta):
+            return self.archivo(carpeta(m[1]) / (abre(m[1]).get("musica") or "no"), cache="no-cache")
+        if m := re.fullmatch(r"/api/p/(\w+)/editor", ruta):
+            return self.manda(para_editar(m[1]))
         if m := re.fullmatch(r"/web/(\w+\.js|three/three\.(?:core|module)\.js)", ruta):      # el mismo dibujante con el que se monta
             return self.archivo(RAIZ / "estudio" / "web" / m[1], cache="no-cache" if "/" not in m[1] else "max-age=604800")
         if ruta.startswith("/cancion/") and any(ruta[9:] == c["archivo"] for c in musicas.canciones()):
@@ -428,7 +588,7 @@ class Web(BaseHTTPRequestHandler):
             segno.make(enlace(), error="m").save(b, kind="svg", scale=6, border=2, xmldecl=False)
             return self.manda(b.getvalue(), tipo="image/svg+xml")
         if ruta == "/api/ocupado":            # lo pregunta la ventana antes de apagar
-            v = bool(PROCESOS) or not taller.COLA.empty() or any(P.poll() is None for P in list(taller.VIVO.values())) or time.time() - MOVIL[0] < 600
+            v = bool(PROCESOS) or not MONTAR.empty() or not taller.COLA.empty() or any(P.poll() is None for P in list(taller.VIVO.values())) or time.time() - MOVIL[0] < 600
             return self.manda({"ocupado": v, "vista": round(time.monotonic() - VISTA[0])})
         if ruta == "/api/aqui":               # la manda la ventana cada pocos segundos
             VISTA[0] = time.monotonic()
@@ -471,7 +631,7 @@ class Web(BaseHTTPRequestHandler):
                 p["respuestas"]["musica"] = SERIE["musica"]
             escribe(PROY / pid / "proyecto.json", p)
             return publico(p)
-        m = re.fullmatch(r"/api/p/(\w+)(?:/(clip|imagen|musica|montar|parar)(?:/([0-9a-f]{8}))?)?", ruta)
+        m = re.fullmatch(r"/api/p/(\w+)(?:/(clip|imagen|musica|montar|parar|final|buscar|auto)(?:/([0-9a-f]{8}))?)?", ruta)
         if not m:
             self.close_connection = True
             raise Fallo("No sé hacer eso.")
@@ -490,9 +650,12 @@ class Web(BaseHTTPRequestHandler):
                 PROCESOS[cid].kill()
             return publico(p)
         if orden == ("PUT", "imagen"):
-            return self.imagen(pid, c, q.get("nombre", "imagen"))
+            return self.imagen(pid, c, q.get("nombre", "imagen"), "suelta" in q)
         if orden == ("DELETE", "imagen"):
-            return publico(cambia(pid, lambda p: p.update(imagenes=[x for x in p.get("imagenes", []) if x["id"] != cid])))
+            def quita(p):            # si la había puesto la app, que no la vuelva a traer
+                p["descartadas"] = p.get("descartadas", []) + [x["auto"] for x in p.get("imagenes", []) if x["id"] == cid and x.get("auto")]
+                p["imagenes"] = [x for x in p.get("imagenes", []) if x["id"] != cid]
+            return publico(cambia(pid, quita))
         if orden == ("PUT", "musica"):
             ext = Path(q.get("nombre", "")).suffix.lower()
             if ext not in AUDIOS:
@@ -502,20 +665,47 @@ class Web(BaseHTTPRequestHandler):
             self.recibe(f)
             if not info(f)["audio"]:
                 raise Fallo("Ese archivo no tiene sonido.")
-            return publico(cambia(pid, lambda p: (p.update(musica=f.name, nombre_musica=q["nombre"][:80]), p["respuestas"].update(musica="propia"))))
+            lufs = sonido.mide(f)
+            return publico(cambia(pid, lambda p: (p.update(musica=f.name, musica_lufs=lufs, nombre_musica=q["nombre"][:80]), p["respuestas"].update(musica="propia"))))
         if orden == ("POST", None):
-            return publico(self.guarda(pid, self.cuerpo()))
+            d = self.cuerpo()
+            p = self.guarda(pid, d)
+            if "plan" not in d:
+                return publico(p)
+            pl = pon_plan(pid, d["plan"])
+            rehecho = pl and pl["con"] != d["plan"].get("con")      # lo demás ya lo tiene la pantalla
+            return {**publico(abre(pid)), **({"plan": pl} if rehecho else {})}
+        if orden == ("POST", "auto"):
+            self.cuerpo()
+            with CERROJO:
+                (c / "plan.json").unlink(missing_ok=True)
+                return {"plan": pon_plan(pid)}
+        if orden == ("POST", "buscar"):
+            self.cuerpo()
+            cambia(pid, lambda p: (p["respuestas"].update(auto=True), p.update(busca=None)))
+            return publico(busca_si_toca(pid))
+        if orden == ("POST", "final"):
+            self.cuerpo()
+            if not tiene_editor(abre(pid)):
+                raise Fallo("Este vídeo aún no está montado.")
+            p = cambia(pid, lambda p: p.update(estado="montando", paso="En cola", avance=0, error=None))
+            PARADOS.discard(pid)
+            MONTAR.put((pid, "final"))
+            return publico(p)
         if orden == ("POST", "montar"):
-            p = self.guarda(pid, self.cuerpo())
+            d = self.cuerpo()
+            p = self.guarda(pid, d)
             if not p["clips"]:
                 raise Fallo("Sube el audio." if p.get("tipo") == "podcast" else "Sube al menos un vídeo.")
+            if not d.get("seguro") and p.get("base") and lee_plan(pid) and not tiene_editor(p):
+                return {"pregunta": True}      # hay que volver a cortar, y se perderían los cambios hechos en el editor
             escribe(archivo_ultimas(p.get("tipo")), p["respuestas"])
             p = cambia(pid, lambda p: p.update(estado="montando", paso="En cola", avance=0, error=None))
             for x in [x["id"] for x in p["clips"] if x["estado"] == "error"]:   # se vuelve a intentar
                 clip_estado(pid, x, "espera")
                 OIR.put((pid, x))
             PARADOS.discard(pid)
-            MONTAR.put(pid)
+            MONTAR.put((pid, "editor"))
             return publico(p)
         if orden == ("POST", "parar"):
             self.cuerpo()
@@ -558,7 +748,7 @@ class Web(BaseHTTPRequestHandler):
             if cid in PROCESOS:
                 PROCESOS[cid].kill()
             OIR.put((pid, cid))
-        return p
+        return busca_si_toca(pid)
 
     def clip(self, pid, c, nombre):
         ext, podcast = Path(nombre).suffix.lower(), abre(pid).get("tipo") == "podcast"
@@ -579,36 +769,23 @@ class Web(BaseHTTPRequestHandler):
         OIR.put((pid, cid))
         return publico(p)
 
-    def imagen(self, pid, c, nombre):
+    def imagen(self, pid, c, nombre, suelta=False):
         ext = Path(nombre).suffix.lower()
         if ext not in IMAGENES:
             self.close_connection = True
             raise Fallo(f"«{nombre[:60]}» no es una imagen que pueda leer.")
-        from PIL import Image, ImageOps
         iid = secrets.token_hex(4)
-        f, jpg = c / f"_{iid}{ext}", c / f"_{iid}.sips.jpg"
+        f = c / f"_{iid}{ext}"
         self.recibe(f)
         try:
-            de = f
-            if ext in (".heic", ".heif", ".avif") and sys.platform == "darwin":    # fotos del iPhone: las convierte el propio Mac
-                subprocess.run(["sips", "-s", "format", "jpeg", str(f), "--out", str(jpg)], capture_output=True, check=True)
-                de = jpg
-            with Image.open(de) as im:
-                im = ImageOps.exif_transpose(im).convert("RGBA")
-                im.thumbnail((2600, 2600))
-                fondo = Image.new("RGB", im.size, "white")
-                fondo.paste(im, mask=im.getchannel("A"))
-            fondo.save(c / f"img-{iid}.jpg", quality=93)
-            fondo.thumbnail((640, 640))
-            fondo.save(c / f"{iid}.jpg", quality=85)
+            imagenes.guarda(f, c, iid)
         except Exception as e:
             print("Imagen:", repr(e), flush=True)
             raise Fallo(f"No puedo leer «{nombre[:60]}». Prueba a guardarla como JPG o PNG.")
         finally:
             f.unlink(missing_ok=True)
-            jpg.unlink(missing_ok=True)
         n = re.sub(r"[\s_\-]+", " ", Path(nombre).stem).strip()
-        if re.match(r"(img|dsc|dscn|pxl|image|imagen|foto|photo|screenshot|captura|whatsapp|descarga|download|unnamed)\b", n, re.I) or not re.search(r"[^\W\d]{3}", n) or re.search(r"[0-9a-f]{8} ?[0-9a-f]{4}", n):
+        if suelta or re.match(r"(img|dsc|dscn|pxl|image|imagen|foto|photo|screenshot|captura|whatsapp|descarga|download|unnamed)\b", n, re.I) or not re.search(r"[^\W\d]{3}", n) or re.search(r"[0-9a-f]{8} ?[0-9a-f]{4}", n):
             n = ""       # nombres de cámara: mejor que lo escriba la persona
         nueva = {"id": iid, "nombre": n[:120], "alias": "", "tiempos": "", "portada": False}
         return publico(cambia(pid, lambda p: p.setdefault("imagenes", []).append(nueva)))
@@ -669,8 +846,10 @@ if __name__ == "__main__":
         sys.exit()
     recupera()
     taller.arranca(CASA, Fallo)
+    SONIDOS.update({n: x["clase"] for n, x in taller.sonidos().items()})
     threading.Thread(target=bucle_oir, daemon=True).start()
     threading.Thread(target=bucle_montar, daemon=True).start()
+    threading.Thread(target=bucle_buscar, daemon=True).start()
     print("\n  Montalia está en marcha.\n", flush=True)
     ARG.sin_abrir or webbrowser.open(enlace(True))
     try:
