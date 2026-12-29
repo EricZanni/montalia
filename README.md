@@ -2,6 +2,8 @@
 
 Sube tus vídeos, elige cómo los quieres y tu ordenador los monta. Gratis. Tus vídeos no salen de tu ordenador.
 
+También monta podcasts: escucha el audio y, si enciendes «Podcast automático», pone la imagen de cada libro, persona o lugar que se nombra. Para encontrarlas manda esos nombres a Wikipedia, Wikidata, Wikimedia Commons y Open Library; el audio no sale de tu ordenador.
+
 Necesitas internet para instalarla y unos 9 GB libres. La primera vez descarga unos 4 GB.
 
 ## Windows
