@@ -16,6 +16,15 @@ else:
     subprocess.run(["powershell", "-NoProfile", "-Command", f"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('{voz}'); $s.Speak('{FRASE}'); $s.Dispose()"], check=True)
 subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=720x1280:r=30", "-i", str(voz), "-shortest", "-t", "9", *h264(20), "-c:a", "aac", str(clip)], check=True)
 casa = Path(tempfile.mkdtemp())
+CANDADO = (APP / "app/licencia.py").is_file()
+if CANDADO:                          # con una firma inventada, solo en los ordenadores de prueba de GitHub
+    if not os.environ.get("GITHUB_ACTIONS"):
+        sys.exit("Esta prueba cambia la firma de la app: úsala solo con una copia y GITHUB_ACTIONS=1.")
+    sys.path.insert(0, str(APP / "app"))
+    import firma, licencia
+    SECRETA = os.urandom(32)
+    sitio = json.loads((APP / "app/sitio.json").read_text(encoding="utf-8"))
+    (APP / "app/sitio.json").write_text(json.dumps({**sitio, "clave": firma.publica(SECRETA).hex()}), encoding="utf-8")
 reg = open(S / "prueba-registro.txt", "w", encoding="utf-8")
 P = subprocess.Popen([sys.executable, "-X", "utf8", str(APP / "app/servidor.py"), "--sin-abrir", "--puerto", str(PUERTO)], env={**os.environ, "MONTADOR_CASA": str(casa), "PYTHONDONTWRITEBYTECODE": "1"}, stdout=reg, stderr=reg)
 B = f"http://127.0.0.1:{PUERTO}"
@@ -63,12 +72,23 @@ def modo(tipo, archivo, **r):
 try:
     for _ in range(120):
         try:
-            api("GET", "/api/inicio")
+            api("GET", "/api/ocupado")
             break
         except OSError:
             time.sleep(.5)
+    if CANDADO:
+        try:
+            api("GET", "/api/inicio")
+            sys.exit("Se puede usar sin clave.")
+        except urllib.error.HTTPError as e:
+            print("sin clave:", e.code)
+        api("POST", "/api/activar", {"clave": licencia.crea(SECRETA, licencia.codigo())})
+        api("GET", "/api/inicio")
+        print("con clave: activada", flush=True)
     modo("video", clip, titulo="Prueba", idioma="es")
-    modo("podcast", voz, titulo="Prueba", idioma="es", auto=True)
+    wav = S / "prueba-audio.wav"
+    subprocess.run([FF, "-v", "error", "-y", "-i", str(voz), str(wav)], check=True)
+    modo("podcast", wav, titulo="Prueba", idioma="es", auto=True)
     if "--sin-estudio" in sys.argv:
         sys.exit(0)
     i = api("PUT", "/api/e?nombre=prueba.mp4", clip.read_bytes())["id"]
